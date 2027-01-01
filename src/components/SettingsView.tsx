@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
-import { RotateCcw } from "lucide-react";
-import type { AppEnv, AppSettings } from "../types";
+import { AlertCircle, Download, RefreshCw, RotateCcw, Sparkles } from "lucide-react";
+import type { AppEnv, AppSettings, UpdateState } from "../types";
 import { DEFAULT_SETTINGS } from "../store";
 import { SegmentedControl } from "./SegmentedControl";
 import { ToggleSwitch } from "./ToggleSwitch";
@@ -11,11 +11,34 @@ interface Props {
   appEnv: AppEnv | null;
   theme: "light" | "dark";
   onChangeTheme: (theme: "light" | "dark") => void;
+  updateState: UpdateState;
+  onCheckUpdate: () => void;
+  onInstallUpdate: () => void;
   onNotify: (text: string, tone?: "info" | "success" | "error") => void;
 }
 
 const isTauriEnv = () =>
   typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+function formatBytesShort(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  let value = bytes;
+  let idx = 0;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx += 1;
+  }
+  return `${value.toFixed(idx >= 2 ? 1 : 0)} ${units[idx]}`;
+}
+
+function formatCheckTime(ts: number | null): string {
+  if (!ts) return "";
+  const d = new Date(ts);
+  const hh = String(d.getHours()).padStart(2, "0");
+  const mm = String(d.getMinutes()).padStart(2, "0");
+  return `上次检查 ${hh}:${mm}`;
+}
 
 export function SettingsView({
   settings,
@@ -23,6 +46,9 @@ export function SettingsView({
   appEnv,
   theme,
   onChangeTheme,
+  updateState,
+  onCheckUpdate,
+  onInstallUpdate,
   onNotify,
 }: Props) {
   const update = <K extends keyof AppSettings>(key: K, value: AppSettings[K]) => {
@@ -210,6 +236,129 @@ export function SettingsView({
                 onChange={(v) => update("insecure", v)}
                 label="忽略 TLS 证书校验"
                 description="仅建议在自签名测试环境中使用"
+              />
+            </div>
+          </section>
+
+          <section className="settings-group">
+            <h3 className="settings-group-title">软件更新</h3>
+            <div className="settings-card">
+              <div className="settings-row">
+                <div className="switch-text">
+                  <span className="switch-label">
+                    当前版本{" "}
+                    <span className="mono tabular">v{updateState.currentVersion}</span>
+                  </span>
+                  <span className="switch-desc">
+                    {updateState.status === "checking" && "正在检查新版本..."}
+                    {updateState.status === "up-to-date" &&
+                      `当前已是最新版本${updateState.lastCheckedAt ? ` · ${formatCheckTime(updateState.lastCheckedAt)}` : ""}`}
+                    {updateState.status === "available" &&
+                      `发现新版本 v${updateState.latestVersion ?? ""}`}
+                    {updateState.status === "downloading" && "正在下载更新包..."}
+                    {updateState.status === "ready" && "更新已就绪，即将重启应用"}
+                    {updateState.status === "error" && "检查或下载更新时出现错误"}
+                    {updateState.status === "idle" &&
+                      (isTauriEnv()
+                        ? "通过 GitHub Releases 自动检查签名更新"
+                        : "桌面端支持通过 GitHub Releases 自动检查签名更新")}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn"
+                  disabled={
+                    updateState.status === "checking" ||
+                    updateState.status === "downloading"
+                  }
+                  onClick={onCheckUpdate}
+                >
+                  <RefreshCw
+                    size={13}
+                    className={updateState.status === "checking" ? "spin" : undefined}
+                  />
+                  {updateState.status === "checking" ? "检查中..." : "检查更新"}
+                </button>
+              </div>
+
+              {(updateState.status === "available" ||
+                updateState.status === "downloading" ||
+                updateState.status === "ready") && (
+                <div className="update-banner">
+                  <div className="update-banner-head">
+                    <div className="update-version-badge">
+                      <Sparkles size={14} />
+                      <span>
+                        新版本{" "}
+                        <strong className="mono tabular">
+                          v{updateState.latestVersion}
+                        </strong>
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-primary-inline"
+                      disabled={
+                        updateState.status === "downloading" ||
+                        updateState.status === "ready"
+                      }
+                      onClick={onInstallUpdate}
+                    >
+                      <Download size={13} />
+                      <span>
+                        {updateState.status === "downloading"
+                          ? "下载中..."
+                          : updateState.status === "ready"
+                            ? "即将重启..."
+                            : "立即更新并重启"}
+                      </span>
+                    </button>
+                  </div>
+
+                  {updateState.releaseNotes && (
+                    <div className="update-notes">{updateState.releaseNotes}</div>
+                  )}
+
+                  {(updateState.status === "downloading" ||
+                    updateState.status === "ready") && (
+                    <div className="update-progress">
+                      <div className="progress-track">
+                        <div
+                          className="progress-fill downloading"
+                          style={{
+                            width: `${Math.max(
+                              updateState.status === "ready" ? 100 : 4,
+                              Math.round(updateState.progress)
+                            )}%`,
+                          }}
+                        />
+                      </div>
+                      <div className="update-progress-meta tabular">
+                        <span>
+                          {formatBytesShort(updateState.downloadedBytes)}
+                          {updateState.totalBytes
+                            ? ` / ${formatBytesShort(updateState.totalBytes)}`
+                            : ""}
+                        </span>
+                        <span>{Math.round(updateState.progress)}%</span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {updateState.status === "error" && updateState.error && (
+                <div className="alert error">
+                  <AlertCircle size={14} />
+                  <span>{updateState.error}</span>
+                </div>
+              )}
+
+              <ToggleSwitch
+                checked={settings.autoCheckUpdate}
+                onChange={(v) => update("autoCheckUpdate", v)}
+                label="启动时自动检查更新"
+                description="打开应用后在后台静默检查是否有新版本发布"
               />
             </div>
           </section>

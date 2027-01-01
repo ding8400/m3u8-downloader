@@ -13,8 +13,8 @@ M3U8 Studio Minimal is a calm, application-grade desktop design system inspired 
 Hierarchy emerges from three deliberate structural choices:
 
 - **Borderless 3-zone window chrome**: The custom titlebar blends seamlessly into the shell canvas with zero bottom border line and zero vertical separator lines between controls. macOS native traffic lights are positioned precisely at `x: 16px, y: 24px` so their vertical center aligns pixel-for-pixel with the `44px` header (`centerY = 22px`).
-- **Unified shell + inset stage**: In `下载`, the left composer rail sits directly on the shell canvas while the right queue floats as an elevated `16px` rounded stage. In `请求头预设` and `设置`, the same elevated `16px` stage expands full-width for consistent application chrome.
-- **Focused hue-shifted energy & hidden scrollbars**: Scrollbars are visually hidden across all scrollable panes while preserving native wheel and trackpad scrolling. Cobalt blue (`#1A73E8`) shifting toward electric cyan (`#06B6D4`) appears strictly on brand indexing cues, focus rings, active switches, download shimmer progress, and the primary download action.
+- **Unified shell + inset stage**: All three views (`下载`, `请求头预设`, `设置`) share one full-width elevated `16px` rounded inset stage over the shell canvas. Task creation and editing live inside a smooth slide-over **Task Drawer** (`⌘N` / `Ctrl+N`), keeping the main task queue spacious and task-driven.
+- **Focused hue-shifted energy, real-data telemetry & hidden scrollbars**: Scrollbars are visually hidden across all scrollable panes while preserving native wheel and trackpad scrolling. Cobalt blue (`#1A73E8`) shifting toward electric cyan (`#06B6D4`) drives brand cues, focus rings, active switches, **segmented usage blocks**, **segment usage heatmaps**, **radial speed sparklines**, and primary task actions.
 
 ## Colors
 
@@ -139,8 +139,9 @@ The window uses a **Unified Shell + Inset Stage** architecture built on a `4px` 
 
 - **Borderless 3-Zone Titlebar**: Left zone houses the `M3U8` mark (`padding-left: 86px` on macOS for exact clearance past `x: 16..70px` native traffic lights, `16px` on Windows). Center zone holds the sliding `SegmentedControl` navigation (`下载` / `请求头预设` / `设置`). Right zone holds the FFmpeg status readout, theme toggle, and Windows 11 Minimize / Maximize / Close controls (`46px` wide, zero vertical separator lines).
 - **macOS Traffic Light Alignment**: `trafficLightPosition: { x: 16, y: 24 }` aligns native buttons vertically to `centerY = 22px`, matching the `44px` header centerline.
-- **Composer Rail (`下载`)**: `436px` wide (`minmax(380px, 436px)`) so all five quick-add header links fit cleanly on a single line. Sticky footer anchors the primary `开始下载` button.
-- **Inset Elevated Stage**: `16px` radius, `14px` outer margin, shared by `下载队列`, `请求头预设`, and `设置`.
+- **Task-Driven Workbench (`下载`)**: Full-width inset elevated stage (`16px` radius, `14px` outer margin) anchored by `+ 新建任务` (`⌘N`), `导入 cURL`, status filter, search, batch selection bar (`全部暂停` / `全部重试` / `批量删除`), and a 4-mode progress visualization switcher (`分段格` / `热力图` / `速率图` / `进度条`).
+- **Slide-Over Task Drawer**: `min(480px, 92vw)` right-edge drawer triggered by `+ 新建任务`, `编辑重下`, `导入 cURL`, or preset application (`应用到下载任务`).
+- **Inset Elevated Stage**: Shared identically across `下载任务`, `请求头预设`, and `设置`.
 
 ```yaml
 spacing:
@@ -225,7 +226,7 @@ UI copy is concise, direct, and written in natural Simplified Chinese:
 
 ## Components
 
-Reference implementations live in `@src/components/WindowTitlebar.tsx`, `@src/components/SegmentedControl.tsx`, `@src/components/ToggleSwitch.tsx`, `@src/components/Toast.tsx`, `@src/components/TaskComposer.tsx`, `@src/components/HeaderEditor.tsx`, `@src/components/TaskList.tsx`, `@src/components/PresetsView.tsx`, `@src/components/SettingsView.tsx`, `@src/components/CurlImportModal.tsx`, `@src/store.ts`, and `@src/styles.css`.
+Reference implementations live in `@src/components/WindowTitlebar.tsx`, `@src/components/SegmentedControl.tsx`, `@src/components/ToggleSwitch.tsx`, `@src/components/Toast.tsx`, `@src/components/TaskDrawer.tsx`, `@src/components/TaskComposer.tsx`, `@src/components/HeaderEditor.tsx`, `@src/components/TaskList.tsx`, `@src/components/TaskProgressVisual.tsx`, `@src/components/PresetsView.tsx`, `@src/components/SettingsView.tsx`, `@src/components/CurlImportModal.tsx`, `@src/hooks/useUpdater.ts`, `@src/store.ts`, and `@src/styles.css`.
 
 ```yaml
 components:

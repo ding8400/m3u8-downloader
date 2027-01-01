@@ -63,7 +63,12 @@ npm run test:rust
 ## CI / Release
 
 - `.github/workflows/ci.yml`：在 `push` (`main`) 与 `pull_request` 时自动执行前端 `typecheck` / `build` 与 Rust `fmt --check` / `clippy -D warnings` / `test`。
-- `.github/workflows/release.yml`：推送 `v*` 标签或手动触发时自动构建 macOS (`aarch64-apple-darwin`) 与 Windows 桌面安装包（Draft Release）。
+- `.github/workflows/release.yml`：推送 `v*` 标签或手动触发时自动构建并签名 macOS (`aarch64-apple-darwin`) 与 Windows 桌面安装包，上传 `latest.json` 并自动发布公开 Release。
+
+## 自动更新
+
+- 基于 Tauri v2 官方 `tauri-plugin-updater` + `tauri-plugin-process` 实现 Ed25519 签名验证与一键下载重启更新。
+- 启动时支持静默检查，或在「设置 → 软件更新」中手动检查更新。
 
 ## 项目结构
 
@@ -86,8 +91,10 @@ m3u8-downloader/
 │   │   ├── HeaderEditor.tsx    # 请求头 / 文本 JSON / 密钥头编辑器
 │   │   ├── TaskList.tsx        # 下载队列浮层舞台
 │   │   ├── PresetsView.tsx     # 请求头预设管理视图
-│   │   ├── SettingsView.tsx    # 应用全局设置视图
+│   │   ├── SettingsView.tsx    # 应用全局设置与自动更新视图
 │   │   └── CurlImportModal.tsx # cURL 导入弹窗
+│   ├── hooks/
+│   │   └── useUpdater.ts       # Tauri v2 自动更新 Hook
 │   ├── store.ts                # 设置、预设与历史任务持久化
 │   ├── styles.css              # 全局设计 Token、布局与动效样式
 │   └── types.ts

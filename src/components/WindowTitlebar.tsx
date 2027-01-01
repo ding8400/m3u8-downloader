@@ -8,6 +8,7 @@ interface Props {
   activeView: AppView;
   onChangeView: (view: AppView) => void;
   activeDownloadCount: number;
+  hasUpdate?: boolean;
   ffmpegAvailable: boolean;
   ffmpegPath: string | null;
   theme: "light" | "dark";
@@ -52,6 +53,7 @@ export function WindowTitlebar({
   activeView,
   onChangeView,
   activeDownloadCount,
+  hasUpdate = false,
   ffmpegAvailable,
   ffmpegPath,
   theme,
@@ -149,7 +151,7 @@ export function WindowTitlebar({
               count: activeDownloadCount > 0 ? activeDownloadCount : undefined,
             },
             { value: "presets", label: "请求头预设" },
-            { value: "settings", label: "设置" },
+            { value: "settings", label: "设置", dot: hasUpdate },
           ]}
         />
       </nav>

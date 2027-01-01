@@ -1,8 +1,20 @@
-import type { AppSettings, HeaderProfile, TaskSnapshot } from "./types";
+import type {
+  AppSettings,
+  HeaderProfile,
+  ProgressVisualMode,
+  TaskSnapshot,
+} from "./types";
 
 const SETTINGS_KEY = "m3u8-app-settings-v1";
 const PROFILES_KEY = "m3u8-header-profiles-v1";
 const HISTORY_KEY = "m3u8-task-history-v1";
+
+const VALID_VISUAL_MODES: ProgressVisualMode[] = [
+  "segments",
+  "heatmap",
+  "sparkline",
+  "bar",
+];
 
 export const DEFAULT_SETTINGS: AppSettings = {
   defaultOutputDir: "",
@@ -15,6 +27,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   downloadAudioTrack: true,
   includeDefaultUa: true,
   insecure: false,
+  autoCheckUpdate: true,
+  progressVisualMode: "segments",
 };
 
 export const STARTER_PROFILES: HeaderProfile[] = [
@@ -35,9 +49,7 @@ export const STARTER_PROFILES: HeaderProfile[] = [
       { key: "Authorization", value: "Bearer YOUR_TOKEN", enabled: true },
       { key: "Cookie", value: "sid=YOUR_SESSION", enabled: true },
     ],
-    keyHeaders: [
-      { key: "X-Key-Auth", value: "KEY_TOKEN", enabled: true },
-    ],
+    keyHeaders: [{ key: "X-Key-Auth", value: "KEY_TOKEN", enabled: true }],
     updatedAt: 1700000000001,
   },
 ];
@@ -47,6 +59,11 @@ export function loadSettings(): AppSettings {
     const raw = window.localStorage.getItem(SETTINGS_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
+    const mode =
+      parsed.progressVisualMode && VALID_VISUAL_MODES.includes(parsed.progressVisualMode)
+        ? parsed.progressVisualMode
+        : DEFAULT_SETTINGS.progressVisualMode;
+
     return {
       defaultOutputDir:
         typeof parsed.defaultOutputDir === "string"
@@ -74,6 +91,11 @@ export function loadSettings(): AppSettings {
         typeof parsed.insecure === "boolean"
           ? parsed.insecure
           : DEFAULT_SETTINGS.insecure,
+      autoCheckUpdate:
+        typeof parsed.autoCheckUpdate === "boolean"
+          ? parsed.autoCheckUpdate
+          : DEFAULT_SETTINGS.autoCheckUpdate,
+      progressVisualMode: mode,
     };
   } catch {
     return { ...DEFAULT_SETTINGS };

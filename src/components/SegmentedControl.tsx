@@ -4,6 +4,7 @@ export interface SegmentOption<T extends string> {
   value: T;
   label: string;
   count?: number;
+  dot?: boolean;
 }
 
 interface Props<T extends string> {
@@ -41,7 +42,9 @@ export function SegmentedControl<T extends string>({
     });
   }, [value]);
 
-  const depsKey = options.map((o) => `${o.value}:${o.label}:${o.count ?? ""}`).join("|");
+  const depsKey = options
+    .map((o) => `${o.value}:${o.label}:${o.count ?? ""}:${o.dot ? "1" : ""}`)
+    .join("|");
 
   useLayoutEffect(() => {
     measure();
@@ -87,6 +90,7 @@ export function SegmentedControl<T extends string>({
             {opt.count !== undefined && opt.count > 0 && (
               <span className="seg-count">{opt.count}</span>
             )}
+            {opt.dot && <span className="seg-dot" aria-label="有新版本" />}
           </button>
         );
       })}

@@ -25,6 +25,7 @@ use crate::merger::find_ffmpeg;
 #[derive(Debug, Clone, Serialize)]
 pub struct AppEnv {
     pub platform: String,
+    pub app_version: String,
     pub ffmpeg_available: bool,
     pub ffmpeg_path: Option<String>,
     pub default_download_dir: String,
@@ -40,6 +41,7 @@ fn get_app_env() -> AppEnv {
         .unwrap_or_else(|| ".".into());
     AppEnv {
         platform: std::env::consts::OS.to_string(),
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
         ffmpeg_available: ffmpeg.is_some(),
         ffmpeg_path: ffmpeg.map(|p| p.to_string_lossy().to_string()),
         default_download_dir: download_dir,
@@ -109,8 +111,22 @@ fn retry_download(
 }
 
 #[tauri::command]
-fn remove_task(manager: State<'_, Arc<TaskManager>>, id: String) -> Result<(), AppError> {
-    manager.remove_task(&id)
+fn cancel_all_downloads(manager: State<'_, Arc<TaskManager>>) -> usize {
+    manager.cancel_all_active()
+}
+
+#[tauri::command]
+fn retry_all_downloads(app: AppHandle, manager: State<'_, Arc<TaskManager>>) -> usize {
+    manager.retry_all_stopped(make_emitter(app))
+}
+
+#[tauri::command]
+fn remove_task(
+    manager: State<'_, Arc<TaskManager>>,
+    id: String,
+    delete_temp: Option<bool>,
+) -> Result<(), AppError> {
+    manager.remove_task(&id, delete_temp.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -141,6 +157,8 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(manager)
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
@@ -162,7 +180,9 @@ pub fn run() {
             probe_m3u8,
             start_download,
             cancel_download,
+            cancel_all_downloads,
             retry_download,
+            retry_all_downloads,
             remove_task,
             list_tasks,
             open_path_in_folder,

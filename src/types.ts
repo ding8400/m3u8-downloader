@@ -1,5 +1,7 @@
 export type AppView = "downloads" | "presets" | "settings";
 
+export type ProgressVisualMode = "segments" | "heatmap" | "sparkline" | "bar";
+
 export interface HeaderEntry {
   key: string;
   value: string;
@@ -14,6 +16,15 @@ export interface HeaderProfile {
   updatedAt: number;
 }
 
+export interface TaskDraft {
+  url: string;
+  filename?: string;
+  outputDir?: string;
+  headers: HeaderEntry[];
+  keyHeaders?: HeaderEntry[];
+  label?: string;
+}
+
 export interface AppSettings {
   defaultOutputDir: string;
   workers: number;
@@ -25,6 +36,30 @@ export interface AppSettings {
   downloadAudioTrack: boolean;
   includeDefaultUa: boolean;
   insecure: boolean;
+  autoCheckUpdate: boolean;
+  progressVisualMode: ProgressVisualMode;
+}
+
+export type UpdateStatus =
+  | "idle"
+  | "checking"
+  | "up-to-date"
+  | "available"
+  | "downloading"
+  | "ready"
+  | "error";
+
+export interface UpdateState {
+  status: UpdateStatus;
+  currentVersion: string;
+  latestVersion: string | null;
+  releaseDate: string | null;
+  releaseNotes: string | null;
+  downloadedBytes: number;
+  totalBytes: number | null;
+  progress: number;
+  error: string | null;
+  lastCheckedAt: number | null;
 }
 
 export interface ToastMessage {
@@ -113,12 +148,19 @@ export interface TaskSnapshot {
   progress: number;
   header_count: number;
   headers: HeaderEntry[];
+  key_headers?: HeaderEntry[];
+  concurrency?: number;
+  active_workers?: number;
+  failed_segments?: number;
+  segment_buckets?: number[];
+  speed_history?: number[];
   created_at_ms: number;
   is_encrypted: boolean;
 }
 
 export interface AppEnv {
   platform: "macos" | "windows" | "linux" | string;
+  app_version?: string;
   ffmpeg_available: boolean;
   ffmpeg_path: string | null;
   default_download_dir: string;

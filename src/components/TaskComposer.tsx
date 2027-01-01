@@ -18,6 +18,7 @@ import type {
   HeaderEntry,
   HeaderProfile,
   ProbeResult,
+  TaskDraft,
   TaskSnapshot,
 } from "../types";
 import { HeaderEditor } from "./HeaderEditor";
@@ -28,10 +29,10 @@ interface Props {
   appEnv: AppEnv | null;
   settings: AppSettings;
   profiles: HeaderProfile[];
-  pendingPreset: HeaderProfile | null;
-  onConsumePendingPreset: () => void;
+  initialDraft?: TaskDraft | null;
   onSaveAsPreset: (headers: HeaderEntry[], keyHeaders: HeaderEntry[]) => void;
   onTaskCreated: (task: TaskSnapshot) => void;
+  onCancel?: () => void;
   onNotify: (text: string, tone?: "info" | "success" | "error") => void;
 }
 
@@ -58,17 +59,23 @@ export function TaskComposer({
   appEnv,
   settings,
   profiles,
-  pendingPreset,
-  onConsumePendingPreset,
+  initialDraft,
   onSaveAsPreset,
   onTaskCreated,
+  onCancel,
   onNotify,
 }: Props) {
-  const [url, setUrl] = useState("");
-  const [headers, setHeaders] = useState<HeaderEntry[]>([]);
-  const [keyHeaders, setKeyHeaders] = useState<HeaderEntry[]>([]);
-  const [outputDir, setOutputDir] = useState("");
-  const [filename, setFilename] = useState("");
+  const [url, setUrl] = useState(initialDraft?.url ?? "");
+  const [headers, setHeaders] = useState<HeaderEntry[]>(
+    initialDraft?.headers ? initialDraft.headers.map((h) => ({ ...h })) : []
+  );
+  const [keyHeaders, setKeyHeaders] = useState<HeaderEntry[]>(
+    initialDraft?.keyHeaders ? initialDraft.keyHeaders.map((h) => ({ ...h })) : []
+  );
+  const [outputDir, setOutputDir] = useState(
+    initialDraft?.outputDir || settings.defaultOutputDir || appEnv?.default_download_dir || ""
+  );
+  const [filename, setFilename] = useState(initialDraft?.filename ?? "");
 
   const [probe, setProbe] = useState<ProbeResult | null>(null);
   const [selectedVariant, setSelectedVariant] = useState<number | null>(null);
@@ -93,33 +100,19 @@ export function TaskComposer({
   const [curlModalOpen, setCurlModalOpen] = useState(false);
   const [curlInitialText, setCurlInitialText] = useState("");
 
-  // Sync defaults from Settings when user updates them
   useEffect(() => {
-    setWorkers(settings.workers);
-    setRetries(settings.retries);
-    setTimeoutSecs(settings.timeoutSecs);
-    setProxy(settings.proxy);
-    setInsecure(settings.insecure);
-    setUseFfmpeg(settings.useFfmpeg);
-    setResume(settings.resume);
-    setDownloadAudioTrack(settings.downloadAudioTrack);
-    setIncludeDefaultUa(settings.includeDefaultUa);
-  }, [settings]);
-
-  useEffect(() => {
-    const preferred = settings.defaultOutputDir || appEnv?.default_download_dir || "";
-    if (preferred && !outputDir) {
-      setOutputDir(preferred);
-    }
-  }, [settings.defaultOutputDir, appEnv, outputDir]);
-
-  // Apply preset sent from the Presets view (toast fired in App handler to avoid StrictMode double-toast)
-  useEffect(() => {
-    if (!pendingPreset) return;
-    setHeaders(pendingPreset.headers.map((h) => ({ ...h })));
-    setKeyHeaders(pendingPreset.keyHeaders.map((h) => ({ ...h })));
-    onConsumePendingPreset();
-  }, [pendingPreset, onConsumePendingPreset]);
+    setUrl(initialDraft?.url ?? "");
+    setFilename(initialDraft?.filename ?? "");
+    setHeaders(initialDraft?.headers ? initialDraft.headers.map((h) => ({ ...h })) : []);
+    setKeyHeaders(initialDraft?.keyHeaders ? initialDraft.keyHeaders.map((h) => ({ ...h })) : []);
+    setOutputDir(
+      initialDraft?.outputDir || settings.defaultOutputDir || appEnv?.default_download_dir || ""
+    );
+    setProbe(null);
+    setSelectedVariant(null);
+    setProbeError(null);
+    setSubmitError(null);
+  }, [initialDraft, settings.defaultOutputDir, appEnv?.default_download_dir]);
 
   const applyCurlResult = (res: CurlParseResult) => {
     setUrl(res.url);
@@ -258,7 +251,7 @@ export function TaskComposer({
       };
       const task = await invoke<TaskSnapshot>("start_download", { request: req });
       onTaskCreated(task);
-      onNotify(`已加入下载队列: ${task.filename}`, "success");
+      onNotify(`已创建任务: ${task.filename}`, "success");
     } catch (e) {
       setSubmitError(String(e));
     } finally {
@@ -281,11 +274,11 @@ export function TaskComposer({
   }
 
   return (
-    <div className="composer-pane">
-      <div className="composer-scroll">
+    <div className="drawer-composer">
+      <div className="drawer-scroll">
         <section className="composer-section">
           <div className="section-heading-row">
-            <h2 className="section-heading">播放列表地址</h2>
+            <h3 className="section-heading">播放列表地址</h3>
             <button
               type="button"
               className="btn-link"
@@ -310,6 +303,7 @@ export function TaskComposer({
               onKeyDown={(e) => {
                 if (e.key === "Enter") void handleProbe();
               }}
+              autoFocus
             />
             <button type="button" className="btn" onClick={() => void handleProbe()} disabled={probing}>
               {probing ? <Loader2 size={14} className="spin" /> : <Search size={14} />}
@@ -376,7 +370,7 @@ export function TaskComposer({
         />
 
         <section className="composer-section">
-          <h2 className="section-heading">输出位置</h2>
+          <h3 className="section-heading">输出位置</h3>
           <div className="field">
             <span className="field-label">文件名</span>
             <input
@@ -512,23 +506,29 @@ export function TaskComposer({
         </section>
       </div>
 
-      <div className="composer-footer">
+      <div className="drawer-footer">
         {submitError && (
-          <div className="alert error item-enter">
+          <div className="alert error item-enter" style={{ width: "100%" }}>
             <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
             <span>{submitError}</span>
           </div>
         )}
-
-        <button
-          type="button"
-          className="btn-primary"
-          onClick={() => void handleStart()}
-          disabled={submitting || !url.trim()}
-        >
-          {submitting ? <Loader2 size={16} className="spin" /> : <Download size={16} />}
-          开始下载
-        </button>
+        <div className="drawer-footer-actions">
+          {onCancel && (
+            <button type="button" className="btn" onClick={onCancel}>
+              取消
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn-primary drawer-submit"
+            onClick={() => void handleStart()}
+            disabled={submitting || !url.trim()}
+          >
+            {submitting ? <Loader2 size={15} className="spin" /> : <Download size={15} />}
+            创建并开始下载
+          </button>
+        </div>
       </div>
 
       {curlModalOpen && (

@@ -112,8 +112,121 @@ pub struct TaskSnapshot {
     pub progress: f64,
     pub header_count: usize,
     pub headers: Vec<HeaderEntry>,
+    #[serde(default)]
+    pub key_headers: Vec<HeaderEntry>,
+    #[serde(default)]
+    pub concurrency: usize,
+    #[serde(default)]
+    pub active_workers: usize,
+    #[serde(default)]
+    pub failed_segments: usize,
+    #[serde(default)]
+    pub segment_buckets: Vec<u8>,
+    #[serde(default)]
+    pub speed_history: Vec<f64>,
     pub created_at_ms: u64,
     pub is_encrypted: bool,
+}
+
+const SEG_PENDING: u8 = 0;
+const SEG_ACTIVE: u8 = 1;
+const SEG_DONE: u8 = 2;
+const SEG_FAILED: u8 = 3;
+
+const BUCKET_PENDING: u8 = 0;
+const BUCKET_ACTIVE: u8 = 1;
+const BUCKET_DONE_LIGHT: u8 = 2;
+const BUCKET_DONE_MED: u8 = 3;
+const BUCKET_DONE_HEAVY: u8 = 4;
+const BUCKET_FAILED: u8 = 5;
+
+const MAX_HEATMAP_BUCKETS: usize = 120;
+const MAX_SPEED_SAMPLES: usize = 24;
+
+/// Map per-segment states & byte sizes into compact heatmap/segment bucket codes:
+/// 0 = pending, 1 = downloading, 2/3/4 = completed (light/medium/heavy byte usage), 5 = failed.
+pub fn build_segment_buckets(states: &[u8], sizes: &[u64], max_buckets: usize) -> Vec<u8> {
+    if states.is_empty() || max_buckets == 0 {
+        return Vec::new();
+    }
+
+    let max_size = states
+        .iter()
+        .enumerate()
+        .filter(|(idx, st)| **st == SEG_DONE && sizes.get(*idx).copied().unwrap_or(0) > 0)
+        .map(|(idx, _)| sizes[idx])
+        .max()
+        .unwrap_or(0);
+
+    let done_level = |size: u64| -> u8 {
+        if max_size == 0 || size == 0 {
+            return BUCKET_DONE_MED;
+        }
+        let ratio = (size as f64) / (max_size as f64);
+        if ratio < 0.45 {
+            BUCKET_DONE_LIGHT
+        } else if ratio < 0.78 {
+            BUCKET_DONE_MED
+        } else {
+            BUCKET_DONE_HEAVY
+        }
+    };
+
+    if states.len() <= max_buckets {
+        return states
+            .iter()
+            .enumerate()
+            .map(|(idx, st)| match *st {
+                SEG_ACTIVE => BUCKET_ACTIVE,
+                SEG_FAILED => BUCKET_FAILED,
+                SEG_DONE => done_level(sizes.get(idx).copied().unwrap_or(0)),
+                _ => BUCKET_PENDING,
+            })
+            .collect();
+    }
+
+    let n = states.len();
+    let mut buckets = Vec::with_capacity(max_buckets);
+    for b in 0..max_buckets {
+        let start = b * n / max_buckets;
+        let end = ((b + 1) * n / max_buckets).max(start + 1).min(n);
+        let mut has_failed = false;
+        let mut has_active = false;
+        let mut done_count = 0usize;
+        let mut done_size_sum = 0u64;
+        let count = end - start;
+
+        for (idx, st) in states.iter().enumerate().take(end).skip(start) {
+            match *st {
+                SEG_FAILED => has_failed = true,
+                SEG_ACTIVE => has_active = true,
+                SEG_DONE => {
+                    done_count += 1;
+                    done_size_sum += sizes.get(idx).copied().unwrap_or(0);
+                }
+                _ => {}
+            }
+        }
+
+        let code = if has_failed {
+            BUCKET_FAILED
+        } else if has_active {
+            BUCKET_ACTIVE
+        } else if done_count > 0 {
+            let ratio_done = (done_count as f64) / (count as f64);
+            if ratio_done < 0.55 {
+                BUCKET_DONE_LIGHT
+            } else {
+                let avg_size = done_size_sum / (done_count as u64);
+                done_level(avg_size)
+            }
+        } else {
+            BUCKET_PENDING
+        };
+        buckets.push(code);
+    }
+
+    buckets
 }
 
 fn now_ms() -> u64 {
@@ -433,6 +546,74 @@ async fn resolve_key(
     Ok(key_bytes)
 }
 
+#[derive(Clone)]
+struct SegmentTracker {
+    states: Arc<Mutex<Vec<u8>>>,
+    sizes: Arc<Mutex<Vec<u64>>>,
+    active_workers: Arc<AtomicUsize>,
+    failed_counter: Arc<AtomicUsize>,
+    completed_counter: Arc<AtomicUsize>,
+    bytes_counter: Arc<AtomicU64>,
+}
+
+impl SegmentTracker {
+    fn new(total_segments: usize) -> Self {
+        Self {
+            states: Arc::new(Mutex::new(vec![SEG_PENDING; total_segments])),
+            sizes: Arc::new(Mutex::new(vec![0u64; total_segments])),
+            active_workers: Arc::new(AtomicUsize::new(0)),
+            failed_counter: Arc::new(AtomicUsize::new(0)),
+            completed_counter: Arc::new(AtomicUsize::new(0)),
+            bytes_counter: Arc::new(AtomicU64::new(0)),
+        }
+    }
+
+    fn set_active(&self, global_idx: usize) {
+        if let Ok(mut st) = self.states.lock() {
+            if let Some(slot) = st.get_mut(global_idx) {
+                *slot = SEG_ACTIVE;
+            }
+        }
+        self.active_workers.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn set_done(&self, global_idx: usize, byte_len: u64, was_active: bool) {
+        if was_active {
+            self.active_workers.fetch_sub(1, Ordering::Relaxed);
+        }
+        if let Ok(mut st) = self.states.lock() {
+            if let Some(slot) = st.get_mut(global_idx) {
+                *slot = SEG_DONE;
+            }
+        }
+        if let Ok(mut sz) = self.sizes.lock() {
+            if let Some(slot) = sz.get_mut(global_idx) {
+                *slot = byte_len;
+            }
+        }
+        self.completed_counter.fetch_add(1, Ordering::Relaxed);
+        self.bytes_counter.fetch_add(byte_len, Ordering::Relaxed);
+    }
+
+    fn set_failed(&self, global_idx: usize, was_active: bool) {
+        if was_active {
+            self.active_workers.fetch_sub(1, Ordering::Relaxed);
+        }
+        if let Ok(mut st) = self.states.lock() {
+            if let Some(slot) = st.get_mut(global_idx) {
+                *slot = SEG_FAILED;
+            }
+        }
+        self.failed_counter.fetch_add(1, Ordering::Relaxed);
+    }
+
+    fn snapshot_buckets(&self) -> Vec<u8> {
+        let st = self.states.lock().unwrap();
+        let sz = self.sizes.lock().unwrap();
+        build_segment_buckets(&st, &sz, MAX_HEATMAP_BUCKETS)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn download_playlist_segments(
     media: &MediaPlaylist,
@@ -444,9 +625,9 @@ async fn download_playlist_segments(
     retries: usize,
     resume: bool,
     cancel: Arc<AtomicBool>,
-    completed_counter: Arc<AtomicUsize>,
-    bytes_counter: Arc<AtomicU64>,
-    emit_progress: Arc<dyn Fn() + Send + Sync>,
+    tracker: SegmentTracker,
+    segment_offset: usize,
+    emit_progress: Arc<dyn Fn(bool) + Send + Sync>,
 ) -> Result<(Option<PathBuf>, Vec<PathBuf>), AppError> {
     tokio::fs::create_dir_all(target_dir).await?;
 
@@ -473,7 +654,9 @@ async fn download_playlist_segments(
             let part = target_dir.join("init.bin.part");
             tokio::fs::write(&part, &data).await?;
             tokio::fs::rename(&part, &p).await?;
-            bytes_counter.fetch_add(data.len() as u64, Ordering::Relaxed);
+            tracker
+                .bytes_counter
+                .fetch_add(data.len() as u64, Ordering::Relaxed);
         }
         Some(p)
     } else {
@@ -488,14 +671,14 @@ async fn download_playlist_segments(
         let out_file = target_dir.join(format!("seg_{:06}.bin", seg.index));
         segment_paths.push(out_file.clone());
 
+        let global_idx = segment_offset + seg.index;
         let seg_clone = seg.clone();
         let sem_clone = Arc::clone(&sem);
         let client_clone = client.clone();
         let key_client_clone = key_client.clone();
         let cache_clone = Arc::clone(key_cache);
         let cancel_clone = Arc::clone(&cancel);
-        let completed_clone = Arc::clone(&completed_counter);
-        let bytes_clone = Arc::clone(&bytes_counter);
+        let tracker_clone = tracker.clone();
         let emit_clone = Arc::clone(&emit_progress);
 
         handles.push(tokio::spawn(async move {
@@ -508,16 +691,18 @@ async fn download_playlist_segments(
             if resume {
                 if let Ok(meta) = tokio::fs::metadata(&out_file).await {
                     if meta.len() > 0 {
-                        completed_clone.fetch_add(1, Ordering::Relaxed);
-                        bytes_clone.fetch_add(meta.len(), Ordering::Relaxed);
-                        emit_clone();
+                        tracker_clone.set_done(global_idx, meta.len(), false);
+                        emit_clone(false);
                         return Ok(());
                     }
                 }
             }
 
+            tracker_clone.set_active(global_idx);
+            emit_clone(false);
+
             let range = seg_clone.byte_range.as_ref().map(|r| r.to_http_range());
-            let mut data = fetch_bytes_with_retry(
+            let fetch_res = fetch_bytes_with_retry(
                 &client_clone,
                 &seg_clone.uri,
                 range.as_deref(),
@@ -525,30 +710,70 @@ async fn download_playlist_segments(
                 Some(&cancel_clone),
                 false,
             )
-            .await?;
+            .await;
+
+            let mut data = match fetch_res {
+                Ok(d) => d,
+                Err(AppError::Cancelled) => {
+                    tracker_clone.active_workers.fetch_sub(1, Ordering::Relaxed);
+                    if let Ok(mut st) = tracker_clone.states.lock() {
+                        if let Some(slot) = st.get_mut(global_idx) {
+                            *slot = SEG_PENDING;
+                        }
+                    }
+                    return Err(AppError::Cancelled);
+                }
+                Err(e) => {
+                    tracker_clone.set_failed(global_idx, true);
+                    emit_clone(true);
+                    return Err(e);
+                }
+            };
 
             if let Some(ref key_info) = seg_clone.key {
                 match key_info.method.as_str() {
                     "AES-128" => {
-                        let key_uri = key_info.uri.as_deref().ok_or_else(|| {
-                            AppError::CryptoError(format!(
-                                "分片 #{} 缺少 AES-128 密钥 URI",
-                                seg_clone.index
-                            ))
-                        })?;
-                        let key_bytes = resolve_key(
+                        let key_uri = match key_info.uri.as_deref() {
+                            Some(u) => u,
+                            None => {
+                                tracker_clone.set_failed(global_idx, true);
+                                emit_clone(true);
+                                return Err(AppError::CryptoError(format!(
+                                    "分片 #{} 缺少 AES-128 密钥 URI",
+                                    seg_clone.index
+                                )));
+                            }
+                        };
+                        let key_bytes = match resolve_key(
                             &key_client_clone,
                             &cache_clone,
                             key_uri,
                             retries,
                             &cancel_clone,
                         )
-                        .await?;
+                        .await
+                        {
+                            Ok(k) => k,
+                            Err(e) => {
+                                tracker_clone.set_failed(global_idx, true);
+                                emit_clone(true);
+                                return Err(e);
+                            }
+                        };
                         let iv = derive_iv(key_info, seg_clone.media_sequence);
-                        data = decrypt_aes128_cbc(&data, &key_bytes, &iv)?;
+                        data = match decrypt_aes128_cbc(&data, &key_bytes, &iv) {
+                            Ok(dec) => dec,
+                            Err(e) => {
+                                tracker_clone.set_failed(global_idx, true);
+                                emit_clone(true);
+                                return Err(e);
+                            }
+                        };
                     }
                     "NONE" => {}
                     other => {
+                        tracker_clone.set_failed(global_idx, true);
+                        emit_clone(true);
                         return Err(AppError::CryptoError(format!(
                             "暂不支持的加密方式: {other}"
                         )));
@@ -557,12 +782,19 @@ async fn download_playlist_segments(
             }
 
             let part_file = out_file.with_extension("bin.part");
-            tokio::fs::write(&part_file, &data).await?;
-            tokio::fs::rename(&part_file, &out_file).await?;
+            if let Err(e) = tokio::fs::write(&part_file, &data).await {
+                tracker_clone.set_failed(global_idx, true);
+                emit_clone(true);
+                return Err(e.into());
+            }
+            if let Err(e) = tokio::fs::rename(&part_file, &out_file).await {
+                tracker_clone.set_failed(global_idx, true);
+                emit_clone(true);
+                return Err(e.into());
+            }
 
-            completed_clone.fetch_add(1, Ordering::Relaxed);
-            bytes_clone.fetch_add(data.len() as u64, Ordering::Relaxed);
-            emit_clone();
+            tracker_clone.set_done(global_idx, data.len() as u64, true);
+            emit_clone(false);
             Ok(())
         }));
     }
@@ -628,7 +860,14 @@ pub async fn execute_download(
         .filter(|h| h.enabled && !h.key.trim().is_empty())
         .cloned()
         .collect();
+    let enabled_key_headers: Vec<HeaderEntry> = req
+        .key_headers
+        .iter()
+        .filter(|h| h.enabled && !h.key.trim().is_empty())
+        .cloned()
+        .collect();
     let header_count = enabled_headers.len();
+    let concurrency = req.workers.max(1);
 
     let emit = |status: TaskStatus,
                 message: String,
@@ -638,7 +877,11 @@ pub async fn execute_download(
                 downloaded_bytes: u64,
                 speed_bps: f64,
                 eta_secs: Option<f64>,
-                is_encrypted: bool| {
+                is_encrypted: bool,
+                active_workers: usize,
+                failed_segments: usize,
+                segment_buckets: Vec<u8>,
+                speed_history: Vec<f64>| {
         let progress = if matches!(status, TaskStatus::Completed) {
             100.0
         } else if total > 0 {
@@ -662,6 +905,12 @@ pub async fn execute_download(
             progress,
             header_count,
             headers: enabled_headers.clone(),
+            key_headers: enabled_key_headers.clone(),
+            concurrency,
+            active_workers,
+            failed_segments,
+            segment_buckets,
+            speed_history,
             created_at_ms,
             is_encrypted,
         });
@@ -677,6 +926,10 @@ pub async fn execute_download(
         0.0,
         None,
         false,
+        0,
+        0,
+        Vec::new(),
+        Vec::new(),
     );
 
     let main_header_map = build_header_map(&req.headers, req.include_default_ua)?;
@@ -770,8 +1023,9 @@ pub async fn execute_download(
     let audio_dir = temp_dir.join("audio");
 
     let start = Instant::now();
-    let completed_counter = Arc::new(AtomicUsize::new(0));
-    let bytes_counter = Arc::new(AtomicU64::new(0));
+    let tracker = SegmentTracker::new(total_segments);
+    let speed_history = Arc::new(Mutex::new(Vec::<f64>::new()));
+    let last_emit = Arc::new(Mutex::new(Instant::now() - Duration::from_secs(1)));
     let key_cache = Arc::new(AsyncMutex::new(HashMap::new()));
 
     let emit_progress = {
@@ -781,14 +1035,40 @@ pub async fn execute_download(
         let output_path_str = output_path.to_string_lossy().to_string();
         let filename = filename.clone();
         let enabled_headers = enabled_headers.clone();
-        let completed_counter = Arc::clone(&completed_counter);
-        let bytes_counter = Arc::clone(&bytes_counter);
+        let enabled_key_headers = enabled_key_headers.clone();
+        let tracker = tracker.clone();
+        let speed_history = Arc::clone(&speed_history);
+        let last_emit = Arc::clone(&last_emit);
 
-        Arc::new(move || {
-            let done = completed_counter.load(Ordering::Relaxed);
-            let bytes = bytes_counter.load(Ordering::Relaxed);
+        Arc::new(move |force: bool| {
+            let now = Instant::now();
+            if !force {
+                let mut guard = last_emit.lock().unwrap();
+                if now.duration_since(*guard) < Duration::from_millis(60) {
+                    return;
+                }
+                *guard = now;
+            } else if let Ok(mut guard) = last_emit.lock() {
+                *guard = now;
+            }
+
+            let done = tracker.completed_counter.load(Ordering::Relaxed);
+            let bytes = tracker.bytes_counter.load(Ordering::Relaxed);
+            let active = tracker.active_workers.load(Ordering::Relaxed);
+            let failed = tracker.failed_counter.load(Ordering::Relaxed);
             let elapsed = start.elapsed().as_secs_f64().max(0.001);
             let speed = (bytes as f64) / elapsed;
+            let history_snapshot = {
+                let mut h = speed_history.lock().unwrap();
+                if bytes > 0 {
+                    h.push(speed);
+                    if h.len() > MAX_SPEED_SAMPLES {
+                        let drop_n = h.len() - MAX_SPEED_SAMPLES;
+                        h.drain(0..drop_n);
+                    }
+                }
+                h.clone()
+            };
             let eta = if done > 0 && done < total_segments {
                 let per_seg = elapsed / (done as f64);
                 Some(per_seg * ((total_segments - done) as f64))
@@ -796,6 +1076,7 @@ pub async fn execute_download(
                 None
             };
             let progress = ((done as f64) / (total_segments as f64) * 100.0).clamp(0.0, 99.5);
+            let buckets = tracker.snapshot_buckets();
             on_progress(TaskSnapshot {
                 id: task_id.clone(),
                 url: url.clone(),
@@ -812,6 +1093,12 @@ pub async fn execute_download(
                 progress,
                 header_count,
                 headers: enabled_headers.clone(),
+                key_headers: enabled_key_headers.clone(),
+                concurrency,
+                active_workers: active,
+                failed_segments: failed,
+                segment_buckets: buckets,
+                speed_history: history_snapshot,
                 created_at_ms,
                 is_encrypted,
             });
@@ -828,6 +1115,10 @@ pub async fn execute_download(
         0.0,
         None,
         is_encrypted,
+        0,
+        0,
+        tracker.snapshot_buckets(),
+        Vec::new(),
     );
 
     let (video_init, video_segs) = download_playlist_segments(
@@ -840,12 +1131,13 @@ pub async fn execute_download(
         req.retries,
         req.resume,
         Arc::clone(&cancel),
-        Arc::clone(&completed_counter),
-        Arc::clone(&bytes_counter),
+        tracker.clone(),
+        0,
         emit_progress.clone(),
     )
     .await?;
 
+    let video_len = video_media.segments.len();
     let audio_raw_path = if let Some(ref audio_media) = audio_media_opt {
         let (audio_init, audio_segs) = download_playlist_segments(
             audio_media,
@@ -857,8 +1149,8 @@ pub async fn execute_download(
             req.retries,
             req.resume,
             Arc::clone(&cancel),
-            Arc::clone(&completed_counter),
-            Arc::clone(&bytes_counter),
+            tracker.clone(),
+            video_len,
             emit_progress,
         )
         .await?;
@@ -882,7 +1174,9 @@ pub async fn execute_download(
         return Err(AppError::Cancelled);
     }
 
-    let final_bytes = bytes_counter.load(Ordering::Relaxed);
+    let final_bytes = tracker.bytes_counter.load(Ordering::Relaxed);
+    let final_buckets = tracker.snapshot_buckets();
+    let final_history = speed_history.lock().unwrap().clone();
     emit(
         TaskStatus::Merging,
         "正在合并视频分片...".into(),
@@ -893,6 +1187,10 @@ pub async fn execute_download(
         0.0,
         None,
         is_encrypted,
+        0,
+        0,
+        final_buckets.clone(),
+        final_history.clone(),
     );
 
     let out_clone = output_path.clone();
@@ -929,6 +1227,10 @@ pub async fn execute_download(
         0.0,
         None,
         is_encrypted,
+        0,
+        0,
+        final_buckets,
+        final_history,
     );
 
     Ok(output_path)
@@ -937,6 +1239,7 @@ pub async fn execute_download(
 struct ManagedTask {
     request: DownloadRequest,
     snapshot: TaskSnapshot,
+    temp_dir: PathBuf,
     cancel: Arc<AtomicBool>,
 }
 
@@ -990,6 +1293,47 @@ impl TaskManager {
         self.spawn_task(id.to_string(), req, on_event)
     }
 
+    pub fn cancel_all_active(&self) -> usize {
+        let guard = self.tasks.lock().unwrap();
+        let mut count = 0;
+        for task in guard.values() {
+            if matches!(
+                task.snapshot.status,
+                TaskStatus::Pending
+                    | TaskStatus::Parsing
+                    | TaskStatus::Downloading
+                    | TaskStatus::Merging
+            ) {
+                task.cancel.store(true, Ordering::SeqCst);
+                count += 1;
+            }
+        }
+        count
+    }
+
+    pub fn retry_all_stopped(&self, on_event: ProgressCallback) -> usize {
+        let stopped_reqs: Vec<(String, DownloadRequest)> = {
+            let guard = self.tasks.lock().unwrap();
+            guard
+                .iter()
+                .filter(|(_, task)| {
+                    matches!(
+                        task.snapshot.status,
+                        TaskStatus::Failed | TaskStatus::Cancelled
+                    )
+                })
+                .map(|(id, task)| (id.clone(), task.request.clone()))
+                .collect()
+        };
+        let mut retried = 0;
+        for (id, req) in stopped_reqs {
+            if self.spawn_task(id, req, Arc::clone(&on_event)).is_ok() {
+                retried += 1;
+            }
+        }
+        retried
+    }
+
     fn spawn_task(
         &self,
         id: String,
@@ -997,12 +1341,17 @@ impl TaskManager {
         on_event: ProgressCallback,
     ) -> Result<TaskSnapshot, AppError> {
         let filename = sanitize_output_filename(&req.filename, &req.url);
-        let output_path = PathBuf::from(req.output_dir.trim())
-            .join(&filename)
-            .to_string_lossy()
-            .to_string();
+        let output_path_buf = PathBuf::from(req.output_dir.trim()).join(&filename);
+        let output_path = output_path_buf.to_string_lossy().to_string();
+        let temp_dir = compute_temp_dir(&req, &output_path_buf);
         let enabled_headers: Vec<HeaderEntry> = req
             .headers
+            .iter()
+            .filter(|h| h.enabled && !h.key.trim().is_empty())
+            .cloned()
+            .collect();
+        let enabled_key_headers: Vec<HeaderEntry> = req
+            .key_headers
             .iter()
             .filter(|h| h.enabled && !h.key.trim().is_empty())
             .cloned()
@@ -1024,6 +1373,12 @@ impl TaskManager {
             progress: 0.0,
             header_count: enabled_headers.len(),
             headers: enabled_headers,
+            key_headers: enabled_key_headers,
+            concurrency: req.workers.max(1),
+            active_workers: 0,
+            failed_segments: 0,
+            segment_buckets: Vec::new(),
+            speed_history: Vec::new(),
             created_at_ms: now_ms(),
             is_encrypted: false,
         };
@@ -1036,6 +1391,7 @@ impl TaskManager {
                 ManagedTask {
                     request: req.clone(),
                     snapshot: initial_snapshot.clone(),
+                    temp_dir,
                     cancel: Arc::clone(&cancel),
                 },
             );
@@ -1075,6 +1431,7 @@ impl TaskManager {
                             task.snapshot.error = Some(other.to_string());
                         }
                     }
+                    task.snapshot.active_workers = 0;
                     task.snapshot.speed_bps = 0.0;
                     task.snapshot.eta_secs = None;
                     let snap = task.snapshot.clone();
@@ -1096,13 +1453,70 @@ impl TaskManager {
         Ok(())
     }
 
-    pub fn remove_task(&self, id: &str) -> Result<(), AppError> {
-        let mut guard = self.tasks.lock().unwrap();
-        if let Some(task) = guard.remove(id) {
+    pub fn remove_task(&self, id: &str, delete_temp: bool) -> Result<(), AppError> {
+        let removed = {
+            let mut guard = self.tasks.lock().unwrap();
+            guard.remove(id)
+        };
+        if let Some(task) = removed {
             task.cancel.store(true, Ordering::SeqCst);
+            if delete_temp && task.temp_dir.exists() {
+                let _ = std::fs::remove_dir_all(&task.temp_dir);
+            }
             Ok(())
         } else {
             Err(AppError::TaskNotFound(id.to_string()))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_segment_buckets_exact_mapping() {
+        let states = [
+            SEG_PENDING,
+            SEG_ACTIVE,
+            SEG_DONE,
+            SEG_DONE,
+            SEG_DONE,
+            SEG_FAILED,
+        ];
+        let sizes = [0, 0, 100, 600, 1000, 0];
+        let buckets = build_segment_buckets(&states, &sizes, 120);
+        assert_eq!(
+            buckets,
+            vec![
+                BUCKET_PENDING,
+                BUCKET_ACTIVE,
+                BUCKET_DONE_LIGHT,
+                BUCKET_DONE_MED,
+                BUCKET_DONE_HEAVY,
+                BUCKET_FAILED
+            ]
+        );
+    }
+
+    #[test]
+    fn test_build_segment_buckets_downsampling_precedence() {
+        let states = [
+            SEG_DONE,
+            SEG_DONE,
+            SEG_ACTIVE,
+            SEG_PENDING,
+            SEG_PENDING,
+            SEG_FAILED,
+            SEG_PENDING,
+            SEG_PENDING,
+        ];
+        let sizes = [800, 900, 0, 0, 0, 0, 0, 0];
+        let buckets = build_segment_buckets(&states, &sizes, 4);
+        assert_eq!(buckets.len(), 4);
+        assert_eq!(buckets[0], BUCKET_DONE_HEAVY);
+        assert_eq!(buckets[1], BUCKET_ACTIVE);
+        assert_eq!(buckets[2], BUCKET_FAILED);
+        assert_eq!(buckets[3], BUCKET_PENDING);
     }
 }

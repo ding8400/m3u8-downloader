@@ -31,6 +31,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
@@ -39,5 +40,13 @@
       "icons/icon.ico",
       "icons/icon.png"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEFBM0M0MTc2MTE0MDYwRDIKUldUU1lFQVJka0U4cW9PTFFCMXcrRnZxR2VJaWxSM1RzaUNzWEVSZDhla0Ryb25vTWNqTVRmVHUK",
+      "endpoints": [
+        "https://github.com/ding8400/m3u8-downloader/releases/latest/download/latest.json"
+      ]
+    }
   }
 }
