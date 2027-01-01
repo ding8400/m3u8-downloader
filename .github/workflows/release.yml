@@ -13,6 +13,7 @@ jobs:
   build-tauri:
     name: Build (${{ matrix.platform }})
     runs-on: ${{ matrix.platform }}
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
