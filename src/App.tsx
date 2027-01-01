@@ -275,7 +275,7 @@ export default function App() {
     : detectBrowserPlatform();
 
   const { updateState, checkForUpdate, installUpdate } = useUpdater({
-    currentVersion: appEnv?.app_version ?? "0.1.0",
+    currentVersion: appEnv?.app_version ?? "0.2.0",
     autoCheckUpdate: settings.autoCheckUpdate,
     onNotify: notify,
   });
