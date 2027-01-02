@@ -156,6 +156,15 @@ export interface TaskSnapshot {
   speed_history?: number[];
   created_at_ms: number;
   is_encrypted: boolean;
+  duration_secs?: number | null;
+  encryption_method?: string | null;
+  has_init_map?: boolean;
+  has_audio_track?: boolean;
+  use_ffmpeg?: boolean;
+  proxy?: string | null;
+  retries?: number;
+  timeout_secs?: number;
+  finished_at_ms?: number | null;
 }
 
 export interface AppEnv {

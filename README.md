@@ -87,9 +87,11 @@ m3u8-downloader/
 │   │   ├── SegmentedControl.tsx# 滑动指示块分段控件
 │   │   ├── ToggleSwitch.tsx    # 统一动画开关组件
 │   │   ├── Toast.tsx           # 右下角通知栈
-│   │   ├── TaskComposer.tsx    # 左侧下载配置栏
+│   │   ├── TaskComposer.tsx    # 新建/编辑任务表单
+│   │   ├── TaskModal.tsx       # 居中新建/编辑任务弹窗
 │   │   ├── HeaderEditor.tsx    # 请求头 / 文本 JSON / 密钥头编辑器
-│   │   ├── TaskList.tsx        # 下载队列浮层舞台
+│   │   ├── TaskList.tsx        # 下载任务队列浮层舞台
+│   │   ├── TaskProgressVisual.tsx # 分段格/热力图/速率图与详情面板
 │   │   ├── PresetsView.tsx     # 请求头预设管理视图
 │   │   ├── SettingsView.tsx    # 应用全局设置与自动更新视图
 │   │   └── CurlImportModal.tsx # cURL 导入弹窗

@@ -13,7 +13,7 @@ M3U8 Studio Minimal is a calm, application-grade desktop design system inspired 
 Hierarchy emerges from three deliberate structural choices:
 
 - **Borderless 3-zone window chrome**: The custom titlebar blends seamlessly into the shell canvas with zero bottom border line and zero vertical separator lines between controls. macOS native traffic lights are positioned precisely at `x: 16px, y: 24px` so their vertical center aligns pixel-for-pixel with the `44px` header (`centerY = 22px`).
-- **Unified shell + inset stage**: All three views (`下载`, `请求头预设`, `设置`) share one full-width elevated `16px` rounded inset stage over the shell canvas. Task creation and editing live inside a smooth slide-over **Task Drawer** (`⌘N` / `Ctrl+N`), keeping the main task queue spacious and task-driven.
+- **Unified shell + inset stage**: All three views (`下载`, `请求头预设`, `设置`) share one full-width elevated `16px` rounded inset stage over the shell canvas. Task creation and editing live inside a centered **Task Modal** dialog (silent `⌘N` / `Ctrl+N` shortcut), keeping the main task queue spacious and task-driven.
 - **Focused hue-shifted energy, real-data telemetry & hidden scrollbars**: Scrollbars are visually hidden across all scrollable panes while preserving native wheel and trackpad scrolling. Cobalt blue (`#1A73E8`) shifting toward electric cyan (`#06B6D4`) drives brand cues, focus rings, active switches, **segmented usage blocks**, **segment usage heatmaps**, **radial speed sparklines**, and primary task actions.
 
 ## Colors
@@ -226,7 +226,7 @@ UI copy is concise, direct, and written in natural Simplified Chinese:
 
 ## Components
 
-Reference implementations live in `@src/components/WindowTitlebar.tsx`, `@src/components/SegmentedControl.tsx`, `@src/components/ToggleSwitch.tsx`, `@src/components/Toast.tsx`, `@src/components/TaskDrawer.tsx`, `@src/components/TaskComposer.tsx`, `@src/components/HeaderEditor.tsx`, `@src/components/TaskList.tsx`, `@src/components/TaskProgressVisual.tsx`, `@src/components/PresetsView.tsx`, `@src/components/SettingsView.tsx`, `@src/components/CurlImportModal.tsx`, `@src/hooks/useUpdater.ts`, `@src/store.ts`, and `@src/styles.css`.
+Reference implementations live in `@src/components/WindowTitlebar.tsx`, `@src/components/SegmentedControl.tsx`, `@src/components/ToggleSwitch.tsx`, `@src/components/Toast.tsx`, `@src/components/TaskModal.tsx`, `@src/components/TaskComposer.tsx`, `@src/components/HeaderEditor.tsx`, `@src/components/TaskList.tsx`, `@src/components/TaskProgressVisual.tsx`, `@src/components/PresetsView.tsx`, `@src/components/SettingsView.tsx`, `@src/components/CurlImportModal.tsx`, `@src/hooks/useUpdater.ts`, `@src/store.ts`, and `@src/styles.css`.
 
 ```yaml
 components:

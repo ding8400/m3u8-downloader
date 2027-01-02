@@ -126,6 +126,24 @@ pub struct TaskSnapshot {
     pub speed_history: Vec<f64>,
     pub created_at_ms: u64,
     pub is_encrypted: bool,
+    #[serde(default)]
+    pub duration_secs: Option<f64>,
+    #[serde(default)]
+    pub encryption_method: Option<String>,
+    #[serde(default)]
+    pub has_init_map: bool,
+    #[serde(default)]
+    pub has_audio_track: bool,
+    #[serde(default)]
+    pub use_ffmpeg: bool,
+    #[serde(default)]
+    pub proxy: Option<String>,
+    #[serde(default)]
+    pub retries: usize,
+    #[serde(default)]
+    pub timeout_secs: u64,
+    #[serde(default)]
+    pub finished_at_ms: Option<u64>,
 }
 
 const SEG_PENDING: u8 = 0;
@@ -140,7 +158,7 @@ const BUCKET_DONE_MED: u8 = 3;
 const BUCKET_DONE_HEAVY: u8 = 4;
 const BUCKET_FAILED: u8 = 5;
 
-const MAX_HEATMAP_BUCKETS: usize = 120;
+const MAX_HEATMAP_BUCKETS: usize = 4096;
 const MAX_SPEED_SAMPLES: usize = 24;
 
 /// Map per-segment states & byte sizes into compact heatmap/segment bucket codes:
@@ -868,7 +886,17 @@ pub async fn execute_download(
         .collect();
     let header_count = enabled_headers.len();
     let concurrency = req.workers.max(1);
+    let proxy_clean = req
+        .proxy
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    let use_ffmpeg = req.use_ffmpeg;
+    let retries_cfg = req.retries;
+    let timeout_cfg = req.timeout_secs.max(5);
 
+    #[allow(clippy::too_many_arguments)]
     let emit = |status: TaskStatus,
                 message: String,
                 error: Option<String>,
@@ -878,10 +906,15 @@ pub async fn execute_download(
                 speed_bps: f64,
                 eta_secs: Option<f64>,
                 is_encrypted: bool,
+                duration_secs: Option<f64>,
+                encryption_method: Option<String>,
+                has_init_map: bool,
+                has_audio_track: bool,
                 active_workers: usize,
                 failed_segments: usize,
                 segment_buckets: Vec<u8>,
-                speed_history: Vec<f64>| {
+                speed_history: Vec<f64>,
+                finished_at_ms: Option<u64>| {
         let progress = if matches!(status, TaskStatus::Completed) {
             100.0
         } else if total > 0 {
@@ -913,6 +946,15 @@ pub async fn execute_download(
             speed_history,
             created_at_ms,
             is_encrypted,
+            duration_secs,
+            encryption_method,
+            has_init_map,
+            has_audio_track,
+            use_ffmpeg,
+            proxy: proxy_clean.clone(),
+            retries: retries_cfg,
+            timeout_secs: timeout_cfg,
+            finished_at_ms,
         });
     };
 
@@ -926,10 +968,15 @@ pub async fn execute_download(
         0.0,
         None,
         false,
+        None,
+        None,
+        false,
+        false,
         0,
         0,
         Vec::new(),
         Vec::new(),
+        None,
     );
 
     let main_header_map = build_header_map(&req.headers, req.include_default_ua)?;
@@ -1002,15 +1049,37 @@ pub async fn execute_download(
         return Err(AppError::ParseError("播放列表中没有可下载的分片".into()));
     }
 
-    let is_encrypted = video_media
+    let encryption_method = video_media
         .segments
         .iter()
-        .any(|s| s.key.as_ref().is_some_and(|k| k.method != "NONE"))
-        || audio_media_opt.as_ref().is_some_and(|am| {
-            am.segments
-                .iter()
-                .any(|s| s.key.as_ref().is_some_and(|k| k.method != "NONE"))
+        .find_map(|s| {
+            s.key
+                .as_ref()
+                .filter(|k| k.method != "NONE")
+                .map(|k| k.method.clone())
+        })
+        .or_else(|| {
+            audio_media_opt.as_ref().and_then(|am| {
+                am.segments.iter().find_map(|s| {
+                    s.key
+                        .as_ref()
+                        .filter(|k| k.method != "NONE")
+                        .map(|k| k.method.clone())
+                })
+            })
         });
+    let is_encrypted = encryption_method.is_some();
+    let duration_secs: f64 = video_media.segments.iter().map(|s| s.duration).sum();
+    let duration_opt = if duration_secs > 0.0 {
+        Some(duration_secs)
+    } else {
+        None
+    };
+    let has_init_map = video_media.segments.iter().any(|s| s.map_info.is_some())
+        || audio_media_opt
+            .as_ref()
+            .is_some_and(|am| am.segments.iter().any(|s| s.map_info.is_some()));
+    let has_audio_track = audio_media_opt.is_some();
 
     let total_segments = video_media.segments.len()
         + audio_media_opt
@@ -1036,6 +1105,8 @@ pub async fn execute_download(
         let filename = filename.clone();
         let enabled_headers = enabled_headers.clone();
         let enabled_key_headers = enabled_key_headers.clone();
+        let encryption_method_clone = encryption_method.clone();
+        let proxy_progress = proxy_clean.clone();
         let tracker = tracker.clone();
         let speed_history = Arc::clone(&speed_history);
         let last_emit = Arc::clone(&last_emit);
@@ -1101,6 +1172,15 @@ pub async fn execute_download(
                 speed_history: history_snapshot,
                 created_at_ms,
                 is_encrypted,
+                duration_secs: duration_opt,
+                encryption_method: encryption_method_clone.clone(),
+                has_init_map,
+                has_audio_track,
+                use_ffmpeg,
+                proxy: proxy_progress.clone(),
+                retries: retries_cfg,
+                timeout_secs: timeout_cfg,
+                finished_at_ms: None,
             });
         })
     };
@@ -1115,10 +1195,15 @@ pub async fn execute_download(
         0.0,
         None,
         is_encrypted,
+        duration_opt,
+        encryption_method.clone(),
+        has_init_map,
+        has_audio_track,
         0,
         0,
         tracker.snapshot_buckets(),
         Vec::new(),
+        None,
     );
 
     let (video_init, video_segs) = download_playlist_segments(
@@ -1187,14 +1272,18 @@ pub async fn execute_download(
         0.0,
         None,
         is_encrypted,
+        duration_opt,
+        encryption_method.clone(),
+        has_init_map,
+        has_audio_track,
         0,
         0,
         final_buckets.clone(),
         final_history.clone(),
+        None,
     );
 
     let out_clone = output_path.clone();
-    let use_ffmpeg = req.use_ffmpeg;
     let audio_for_merge = audio_raw_path.clone();
     tokio::task::spawn_blocking(move || {
         merge_media(
@@ -1227,10 +1316,15 @@ pub async fn execute_download(
         0.0,
         None,
         is_encrypted,
+        duration_opt,
+        encryption_method,
+        has_init_map,
+        has_audio_track,
         0,
         0,
         final_buckets,
         final_history,
+        Some(now_ms()),
     );
 
     Ok(output_path)
@@ -1381,6 +1475,20 @@ impl TaskManager {
             speed_history: Vec::new(),
             created_at_ms: now_ms(),
             is_encrypted: false,
+            duration_secs: None,
+            encryption_method: None,
+            has_init_map: false,
+            has_audio_track: false,
+            use_ffmpeg: req.use_ffmpeg,
+            proxy: req
+                .proxy
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(String::from),
+            retries: req.retries,
+            timeout_secs: req.timeout_secs.max(5),
+            finished_at_ms: None,
         };
 
         let cancel = Arc::new(AtomicBool::new(false));
@@ -1434,6 +1542,7 @@ impl TaskManager {
                     task.snapshot.active_workers = 0;
                     task.snapshot.speed_bps = 0.0;
                     task.snapshot.eta_secs = None;
+                    task.snapshot.finished_at_ms = Some(now_ms());
                     let snap = task.snapshot.clone();
                     drop(guard);
                     on_event(snap);
@@ -1518,5 +1627,24 @@ mod tests {
         assert_eq!(buckets[1], BUCKET_ACTIVE);
         assert_eq!(buckets[2], BUCKET_FAILED);
         assert_eq!(buckets[3], BUCKET_PENDING);
+    }
+
+    #[test]
+    fn test_build_segment_buckets_preserves_exact_count_over_120() {
+        let count = 200;
+        let mut states = vec![SEG_PENDING; count];
+        let mut sizes = vec![0u64; count];
+        for i in 0..120 {
+            states[i] = SEG_DONE;
+            sizes[i] = ((i % 3) as u64 + 1) * 400;
+        }
+        states[120] = SEG_ACTIVE;
+        states[150] = SEG_FAILED;
+
+        let buckets = build_segment_buckets(&states, &sizes, MAX_HEATMAP_BUCKETS);
+        assert_eq!(buckets.len(), count);
+        assert_eq!(buckets[120], BUCKET_ACTIVE);
+        assert_eq!(buckets[150], BUCKET_FAILED);
+        assert_eq!(buckets[199], BUCKET_PENDING);
     }
 }

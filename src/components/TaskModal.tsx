@@ -22,7 +22,7 @@ interface Props {
   onNotify: (text: string, tone?: "info" | "success" | "error") => void;
 }
 
-export function TaskDrawer({
+export function TaskModal({
   open,
   appEnv,
   settings,
@@ -45,21 +45,21 @@ export function TaskDrawer({
   if (!open) return null;
 
   return (
-    <div className="drawer-backdrop" onClick={onClose}>
-      <aside
-        className="drawer-sheet"
+    <div className="modal-backdrop" onClick={onClose}>
+      <div
+        className="task-modal"
         role="dialog"
         aria-modal="true"
         aria-label={initialDraft?.label || "新建下载任务"}
         onClick={(e) => e.stopPropagation()}
       >
-        <div className="drawer-header">
+        <div className="task-modal-header">
           <h2 className="stage-title">{initialDraft?.label || "新建下载任务"}</h2>
           <button
             type="button"
             className="btn btn-icon btn-ghost"
             onClick={onClose}
-            aria-label="关闭面板"
+            aria-label="关闭弹窗"
           >
             <X size={16} />
           </button>
@@ -78,7 +78,7 @@ export function TaskDrawer({
           onCancel={onClose}
           onNotify={onNotify}
         />
-      </aside>
+      </div>
     </div>
   );
 }

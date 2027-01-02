@@ -274,8 +274,8 @@ export function TaskComposer({
   }
 
   return (
-    <div className="drawer-composer">
-      <div className="drawer-scroll">
+    <div className="task-modal-composer">
+      <div className="task-modal-body">
         <section className="composer-section">
           <div className="section-heading-row">
             <h3 className="section-heading">播放列表地址</h3>
@@ -371,29 +371,31 @@ export function TaskComposer({
 
         <section className="composer-section">
           <h3 className="section-heading">输出位置</h3>
-          <div className="field">
-            <span className="field-label">文件名</span>
-            <input
-              type="text"
-              className="mono"
-              placeholder="留空自动从链接生成 (.mp4)"
-              value={filename}
-              onChange={(e) => setFilename(e.target.value)}
-            />
-          </div>
-          <div className="field">
-            <span className="field-label">保存目录</span>
-            <div className="input-row">
+          <div className="task-modal-output-grid">
+            <div className="field">
+              <span className="field-label">文件名</span>
               <input
                 type="text"
                 className="mono"
-                value={outputDir}
-                placeholder="默认读取设置中的保存目录"
-                onChange={(e) => setOutputDir(e.target.value)}
+                placeholder="留空自动从链接生成 (.mp4)"
+                value={filename}
+                onChange={(e) => setFilename(e.target.value)}
               />
-              <button type="button" className="btn" onClick={() => void handleChooseDir()}>
-                浏览
-              </button>
+            </div>
+            <div className="field">
+              <span className="field-label">保存目录</span>
+              <div className="input-row">
+                <input
+                  type="text"
+                  className="mono"
+                  value={outputDir}
+                  placeholder="默认读取设置中的保存目录"
+                  onChange={(e) => setOutputDir(e.target.value)}
+                />
+                <button type="button" className="btn" onClick={() => void handleChooseDir()}>
+                  浏览
+                </button>
+              </div>
             </div>
           </div>
         </section>
@@ -506,14 +508,14 @@ export function TaskComposer({
         </section>
       </div>
 
-      <div className="drawer-footer">
+      <div className="task-modal-footer">
         {submitError && (
           <div className="alert error item-enter" style={{ width: "100%" }}>
             <AlertCircle size={14} style={{ flexShrink: 0, marginTop: 1 }} />
             <span>{submitError}</span>
           </div>
         )}
-        <div className="drawer-footer-actions">
+        <div className="task-modal-footer-actions">
           {onCancel && (
             <button type="button" className="btn" onClick={onCancel}>
               取消
@@ -521,7 +523,7 @@ export function TaskComposer({
           )}
           <button
             type="button"
-            className="btn-primary drawer-submit"
+            className="btn-primary task-modal-submit"
             onClick={() => void handleStart()}
             disabled={submitting || !url.trim()}
           >

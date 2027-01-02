@@ -17,6 +17,7 @@ import {
   CheckSquare,
   PauseCircle,
   PlayCircle,
+  SlidersHorizontal,
 } from "lucide-react";
 import type { ProgressVisualMode, TaskSnapshot, TaskStatus } from "../types";
 import { SegmentedControl } from "./SegmentedControl";
@@ -193,13 +194,17 @@ export function TaskList({
     }
   };
 
-  const handleCopyUrl = async (url: string) => {
+  const handleCopyText = async (text: string, label: string) => {
     try {
-      await navigator.clipboard.writeText(url);
-      onNotify("已复制播放列表链接", "success");
+      await navigator.clipboard.writeText(text);
+      onNotify(label, "success");
     } catch {
       onNotify("复制失败，请手动复制", "error");
     }
+  };
+
+  const handleCopyUrl = async (url: string) => {
+    await handleCopyText(url, "已复制播放列表链接");
   };
 
   const handleRemove = async (id: string) => {
@@ -243,7 +248,6 @@ export function TaskList({
           >
             <Plus size={14} />
             <span>新建任务</span>
-            <kbd className="kbd-hint">⌘N</kbd>
           </button>
         </div>
       </div>
@@ -399,6 +403,7 @@ export function TaskList({
             );
             const showDetails = !!expandedDetails[task.id];
             const isSelected = selectedIds.has(task.id);
+            const totalHeaderCount = task.header_count + (task.key_headers?.length ?? 0);
 
             return (
               <div
@@ -517,7 +522,13 @@ export function TaskList({
                     {task.is_encrypted && (
                       <span className="stat-warning">
                         <Lock size={11} />
-                        AES-128
+                        {task.encryption_method || "AES-128"}
+                      </span>
+                    )}
+                    {totalHeaderCount > 0 && (
+                      <span className="stat-chip">
+                        <SlidersHorizontal size={11} />
+                        请求头 {totalHeaderCount}
                       </span>
                     )}
                   </div>
@@ -533,7 +544,7 @@ export function TaskList({
                       }))
                     }
                   >
-                    {showDetails ? "收起详情" : task.header_count > 0 ? `详情 · ${task.header_count} 头` : "详情"}
+                    {showDetails ? "收起详情" : "展开详情"}
                     <ChevronDown
                       size={12}
                       className={`accordion-chevron ${showDetails ? "open" : ""}`}
@@ -550,18 +561,12 @@ export function TaskList({
 
                 <div className={`accordion-panel ${showDetails ? "open" : ""}`}>
                   <div className="accordion-inner">
-                    <TaskTelemetryDetail task={task} />
-                    {task.headers.length > 0 && (
-                      <div className="task-headers-drawer">
-                        <span className="field-label">自定义请求头</span>
-                        {task.headers.map((h, i) => (
-                          <div key={`${h.key}-${i}`} className="kv-line">
-                            <span className="kv-key">{h.key}</span>
-                            <span className="kv-val">{h.value}</span>
-                          </div>
-                        ))}
-                      </div>
-                    )}
+                    <TaskTelemetryDetail
+                      task={task}
+                      onCopyText={(text, label) => void handleCopyText(text, label)}
+                      onRevealPath={(path) => void handleReveal(path)}
+                      onCloneTask={onCloneTask}
+                    />
                   </div>
                 </div>
               </div>

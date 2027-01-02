@@ -23,7 +23,7 @@ import {
   saveTaskHistory,
 } from "./store";
 import { WindowTitlebar } from "./components/WindowTitlebar";
-import { TaskDrawer } from "./components/TaskDrawer";
+import { TaskModal } from "./components/TaskModal";
 import { TaskList } from "./components/TaskList";
 import { PresetsView } from "./components/PresetsView";
 import { SettingsView } from "./components/SettingsView";
@@ -59,11 +59,11 @@ function detectBrowserPlatform(): string {
 }
 
 function buildPreviewDemoTasks(): TaskSnapshot[] {
-  const demoBuckets = [
-    4, 4, 3, 4, 3, 2, 4, 4, 3, 3, 4, 4, 3, 2, 4, 3, 4, 4, 3, 4,
-    3, 4, 4, 2, 3, 4, 4, 3, 3, 4, 2, 4, 3, 4, 1, 1, 1, 1, 0, 0,
-    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-  ];
+  const demoBuckets1 = Array.from({ length: 128 }, (_, i) => {
+    if (i < 74) return i % 7 === 0 ? 2 : i % 3 === 0 ? 3 : 4;
+    if (i < 78) return 1;
+    return 0;
+  });
   const now = Date.now();
   return [
     {
@@ -72,30 +72,42 @@ function buildPreviewDemoTasks(): TaskSnapshot[] {
       output_path: "/Users/ding/Downloads/apple-keynote-2027-4k.mp4",
       filename: "apple-keynote-2027-4k.mp4",
       status: "downloading",
-      message: "正在下载分片 34/56",
+      message: "正在下载分片 74/128",
       error: null,
-      completed_segments: 34,
-      total_segments: 56,
+      completed_segments: 74,
+      total_segments: 128,
       downloaded_bytes: 182 * 1024 * 1024,
       speed_bps: 14.8 * 1024 * 1024,
       eta_secs: 18,
-      progress: 60.7,
+      progress: 57.8,
       header_count: 3,
       headers: [
         { key: "Referer", value: "https://events.example.com/", enabled: true },
         { key: "Origin", value: "https://events.example.com", enabled: true },
-        { key: "X-Auth-Token", value: "Bearer eyJ...demo", enabled: true },
+        { key: "Authorization", value: "Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.demo", enabled: true },
+      ],
+      key_headers: [
+        { key: "X-Key-Token", value: "kt_9f2a8c3b1e0d", enabled: true },
       ],
       concurrency: 8,
       active_workers: 4,
       failed_segments: 0,
-      segment_buckets: demoBuckets,
+      segment_buckets: demoBuckets1,
       speed_history: [
         4.2e6, 6.8e6, 9.1e6, 11.4e6, 10.2e6, 13.5e6, 16.1e6, 14.3e6,
         15.8e6, 17.4e6, 13.9e6, 14.7e6, 16.9e6, 15.2e6, 14.8e6,
       ],
-      created_at_ms: now - 1000,
+      created_at_ms: now - 42000,
       is_encrypted: true,
+      duration_secs: 512,
+      encryption_method: "AES-128",
+      has_init_map: true,
+      has_audio_track: true,
+      use_ffmpeg: true,
+      proxy: "http://127.0.0.1:7890",
+      retries: 3,
+      timeout_secs: 25,
+      finished_at_ms: null,
     },
     {
       id: "demo-done-2",
@@ -114,8 +126,9 @@ function buildPreviewDemoTasks(): TaskSnapshot[] {
       header_count: 2,
       headers: [
         { key: "Referer", value: "https://courses.example.com/", enabled: true },
-        { key: "Cookie", value: "session=xyz123", enabled: true },
+        { key: "Cookie", value: "session=xyz123abc456", enabled: true },
       ],
+      key_headers: [],
       concurrency: 8,
       active_workers: 0,
       failed_segments: 0,
@@ -123,8 +136,17 @@ function buildPreviewDemoTasks(): TaskSnapshot[] {
         i % 5 === 0 ? 2 : i % 3 === 0 ? 3 : 4
       ),
       speed_history: [5.1e6, 8.9e6, 12.2e6, 11.0e6, 13.8e6, 12.4e6, 9.8e6],
-      created_at_ms: now - 60000,
+      created_at_ms: now - 98000,
       is_encrypted: false,
+      duration_secs: 288,
+      encryption_method: null,
+      has_init_map: false,
+      has_audio_track: false,
+      use_ffmpeg: true,
+      proxy: null,
+      retries: 3,
+      timeout_secs: 25,
+      finished_at_ms: now - 60000,
     },
     {
       id: "demo-fail-3",
@@ -133,7 +155,7 @@ function buildPreviewDemoTasks(): TaskSnapshot[] {
       filename: "protected-lecture.mp4",
       status: "failed",
       message: "下载失败",
-      error: "HTTP 403 访问密钥被拒绝 — 请检查自定义请求头（Referer / Cookie / 密钥请求头）",
+      error: "HTTP 403 访问密钥被拒绝，请检查自定义请求头（Referer / Cookie / 密钥请求头）",
       completed_segments: 12,
       total_segments: 40,
       downloaded_bytes: 28.4 * 1024 * 1024,
@@ -142,6 +164,7 @@ function buildPreviewDemoTasks(): TaskSnapshot[] {
       progress: 30.0,
       header_count: 1,
       headers: [{ key: "Referer", value: "https://secure.example.com/", enabled: true }],
+      key_headers: [],
       concurrency: 8,
       active_workers: 0,
       failed_segments: 2,
@@ -152,8 +175,17 @@ function buildPreviewDemoTasks(): TaskSnapshot[] {
         ...Array.from({ length: 26 }, () => 0),
       ],
       speed_history: [3.2e6, 5.4e6, 4.9e6, 2.1e6, 0],
-      created_at_ms: now - 120000,
+      created_at_ms: now - 150000,
       is_encrypted: true,
+      duration_secs: 240,
+      encryption_method: "AES-128",
+      has_init_map: false,
+      has_audio_track: true,
+      use_ffmpeg: true,
+      proxy: null,
+      retries: 3,
+      timeout_secs: 25,
+      finished_at_ms: now - 120000,
     },
   ];
 }
@@ -495,7 +527,7 @@ export default function App() {
         </main>
       )}
 
-      <TaskDrawer
+      <TaskModal
         open={drawerOpen}
         appEnv={appEnv}
         settings={settings}
